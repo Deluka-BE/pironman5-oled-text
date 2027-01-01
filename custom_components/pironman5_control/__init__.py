@@ -14,7 +14,9 @@ type PironmanConfigEntry = ConfigEntry[PironmanCoordinator]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: PironmanConfigEntry) -> bool:
-    coordinator = PironmanCoordinator(hass, PironmanApi(hass, entry.data[CONF_HOST], entry.data[CONF_PORT]))
+    coordinator = PironmanCoordinator(
+        hass, PironmanApi(hass, entry.data[CONF_HOST], entry.data[CONF_PORT]), entry
+    )
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, [Platform(platform) for platform in PLATFORMS])

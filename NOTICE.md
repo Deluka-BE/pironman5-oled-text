@@ -10,6 +10,8 @@ No SunFounder logo is included in this repository.
 SunFounder and upstream contributors retain rights to their original work.
 The unchanged file `tests/upstream_oled.py` comes from:
 https://github.com/sunfounder/pm_auto/blob/1b8b4d05b50358eb09831066304d51ddec268d19/pm_auto/oled.py
+The fixture `tests/upstream_ws2812.py` is from the same commit, with whitespace normalized:
+https://github.com/sunfounder/pm_auto/blob/1b8b4d05b50358eb09831066304d51ddec268d19/pm_auto/ws2812.py
 Upstream GPL version 2 license:
 https://github.com/sunfounder/pm_auto/blob/1b8b4d05b50358eb09831066304d51ddec268d19/LICENSE
 

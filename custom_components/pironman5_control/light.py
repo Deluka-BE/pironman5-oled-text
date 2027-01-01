@@ -9,7 +9,11 @@ from .entity import PironmanEntity
 
 
 async def async_setup_entry(hass, entry, async_add_entities) -> None:
-    async_add_entities([PironmanRgbLight(entry.runtime_data, entry.entry_id)])
+    coordinator, entry_id = entry.runtime_data, entry.entry_id
+    async_add_entities([
+        PironmanRgbLight(coordinator, entry_id),
+        *(PironmanPixelLight(coordinator, entry_id, index) for index in range(4)),
+    ])
 
 
 class PironmanRgbLight(PironmanEntity, LightEntity):
@@ -61,4 +65,55 @@ class PironmanRgbLight(PironmanEntity, LightEntity):
 
     async def async_turn_off(self, **kwargs) -> None:
         await self.coordinator.async_set_rgb("set-rgb-enable", {"enable": False})
+
+
+class PironmanPixelLight(PironmanEntity, LightEntity):
+    """Control one pixel when the strip is in manual mode."""
+
+    _attr_supported_color_modes = {ColorMode.RGB}
+    _attr_color_mode = ColorMode.RGB
+
+    def __init__(self, coordinator, entry_id, index: int) -> None:
+        super().__init__(coordinator, entry_id)
+        self._index = index
+        self._attr_name = f"LED {index + 1}"
+        self._attr_unique_id = f"{entry_id}_rgb_pixel_{index}"
+
+    @property
+    def _pixel_state(self) -> dict:
+        return self.coordinator.data.get("pixels") or {}
+
+    @property
+    def _pixel(self) -> dict:
+        pixels = self._pixel_state.get("pixels", [])
+        return pixels[self._index] if len(pixels) > self._index else {}
+
+    @property
+    def available(self) -> bool:
+        return super().available and bool(self._pixel)
+
+    @property
+    def is_on(self) -> bool:
+        state = self._pixel_state
+        return bool(state.get("active") and state.get("enabled") and self._pixel.get("on"))
+
+    @property
+    def rgb_color(self) -> tuple[int, int, int] | None:
+        rgb = self._pixel.get("rgb")
+        return tuple(rgb) if rgb is not None else None
+
+    @property
+    def brightness(self) -> int | None:
+        return self._pixel.get("brightness")
+
+    async def async_turn_on(self, **kwargs) -> None:
+        update = {"index": self._index, "on": True}
+        if ATTR_RGB_COLOR in kwargs:
+            update["rgb"] = kwargs[ATTR_RGB_COLOR]
+        if ATTR_BRIGHTNESS in kwargs:
+            update["brightness"] = kwargs[ATTR_BRIGHTNESS]
+        await self.coordinator.async_set_pixel(update)
+
+    async def async_turn_off(self, **kwargs) -> None:
+        await self.coordinator.async_set_pixel({"index": self._index, "on": False})
 

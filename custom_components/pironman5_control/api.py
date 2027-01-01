@@ -22,15 +22,17 @@ class PironmanApi:
         self._session = async_get_clientsession(hass)
         self._base_url = f"http://{host}:{port}{API_PREFIX}"
 
-    async def async_get(self, path: str) -> Any:
-        return await self._async_request("get", path)
+    async def async_get(self, path: str, *, allow_missing: bool = False) -> Any:
+        return await self._async_request("get", path, allow_missing=allow_missing)
 
     async def async_post(self, path: str, payload: dict[str, Any]) -> Any:
         return await self._async_request("post", path, json=payload)
 
-    async def _async_request(self, method: str, path: str, **kwargs: Any) -> Any:
+    async def _async_request(self, method: str, path: str, *, allow_missing: bool = False, **kwargs: Any) -> Any:
         try:
             async with self._session.request(method, f"{self._base_url}/{path}", timeout=10, **kwargs) as response:
+                if allow_missing and response.status == 404:
+                    return None
                 body = await response.json(content_type=None)
         except (ClientError, TimeoutError, ValueError) as err:
             raise PironmanApiError(f"Pironman is niet bereikbaar: {err}") from err
