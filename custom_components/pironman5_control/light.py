@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from homeassistant.components.light import ATTR_BRIGHTNESS, ATTR_EFFECT, ATTR_RGB_COLOR, ColorMode, LightEntity
+from homeassistant.components.light import (
+    ATTR_BRIGHTNESS, ATTR_EFFECT, ATTR_RGB_COLOR, ColorMode, LightEntity, LightEntityFeature,
+)
 
-from .const import RGB_STYLES
 from .entity import PironmanEntity
 
 
@@ -21,9 +22,9 @@ class PironmanRgbLight(PironmanEntity, LightEntity):
 
     _attr_name = "RGB"
     _attr_icon = "mdi:led-strip-variant"
+    _attr_supported_features = LightEntityFeature.EFFECT
     _attr_supported_color_modes = {ColorMode.RGB}
     _attr_color_mode = ColorMode.RGB
-    _attr_effect_list = RGB_STYLES
 
     def __init__(self, coordinator, entry_id) -> None:
         super().__init__(coordinator, entry_id)
@@ -48,6 +49,10 @@ class PironmanRgbLight(PironmanEntity, LightEntity):
             return tuple(int(color[index:index + 2], 16) for index in (0, 2, 4))
         except ValueError:
             return None
+
+    @property
+    def effect_list(self) -> list[str]:
+        return list(self.coordinator.rgb_effects)
 
     @property
     def effect(self) -> str | None:

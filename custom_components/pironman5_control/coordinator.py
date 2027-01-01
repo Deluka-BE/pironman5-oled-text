@@ -12,7 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import PironmanApi, PironmanApiError
-from .const import DOMAIN, UPDATE_INTERVAL_SECONDS
+from .const import DOMAIN, RGB_STYLES, UPDATE_INTERVAL_SECONDS
 
 
 class PironmanCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -35,6 +35,14 @@ class PironmanCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise UpdateFailed(str(err)) from err
         system = config.get("system", {}) if isinstance(config, dict) else {}
         return {"system": system, "oled": oled if isinstance(oled, dict) else {}, "pixels": pixels}
+
+    @property
+    def rgb_effects(self) -> tuple[str, ...]:
+        pixels = self.data.get("pixels") or {}
+        effects = pixels.get("effects")
+        if not isinstance(effects, list):
+            return RGB_STYLES
+        return RGB_STYLES + tuple(effect for effect in effects if isinstance(effect, str))
 
     async def async_set_rgb(self, endpoint: str, payload: dict[str, Any]) -> None:
         await self.api.async_post(endpoint, payload)

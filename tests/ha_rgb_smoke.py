@@ -142,17 +142,23 @@ class LocalSession:
     def __init__(self, app):
         self.app = app
         self.legacy = False
+        self.no_effects = False
 
     def request(self, method, url, *, timeout, **kwargs):
         path = urlsplit(url).path
         client = self.app.test_client()
         if self.legacy and path.endswith("/rgb-pixels"):
             path = "/missing"
-        return LocalResponse(client.open(path, method=method.upper(), **kwargs))
+        response = client.open(path, method=method.upper(), **kwargs)
+        if self.no_effects and method.upper() == "GET" and path.endswith("/rgb-pixels"):
+            payload = response.get_json()
+            payload["data"].pop("effects", None)
+            response = self.app.json.response(payload)
+        return LocalResponse(response)
 
 
-async def exercise_ha(directory, app, service, config_path):
-    shutil.copytree(ROOT / "custom_components", directory / "custom_components")
+async def exercise_ha(directory, app, service, config_path, old_components=None):
+    shutil.copytree(old_components or ROOT / "custom_components", directory / "custom_components")
     hass = HomeAssistant(str(directory))
     loader.async_setup(hass)
     hass.config.skip_pip = True
@@ -243,6 +249,59 @@ async def exercise_ha(directory, app, service, config_path):
         await hass.async_block_till_done()
         assert shutdown_calls == ["host_shutdown"]
 
+        if old_components is None:
+            from rgb_effects import EFFECTS, render_effect
+
+            assert all(style in state(group).attributes["effect_list"] for style in EFFECTS)
+            assert all(style in state(effect).attributes["options"] for style in EFFECTS)
+            driver = service.pm_auto.ws2812
+            for style in EFFECTS:
+                await call("select", "select_option", effect, option=style)
+                await refresh()
+                assert state(group).attributes["effect"] == style
+                assert state(effect).state == style
+                assert not any(state(p).state == "on" for p in pixels)
+
+            await call("light", "turn_on", group, effect="Scanner", brightness=102)
+            await call("number", "set_value", speed, value=67)
+            await refresh()
+            assert state(group).attributes["effect"] == "Scanner"
+            assert state(group).attributes["brightness"] == 102
+            assert float(state(speed).state) == 67
+            driver.running = True
+
+            def stop_after_frame(delay):
+                assert delay == 0.05
+                driver.running = False
+
+            with patch("rgb_pixels.monotonic", return_value=12), patch("rgb_pixels.sleep", stop_after_frame):
+                driver.loop()
+            assert driver.strip.frames[-1] == tuple(render_effect("Scanner", 0, 40))
+            await call("light", "turn_on", pixels[2], rgb_color=(10, 20, 30))
+            assert state(pixels[2]).state == "on"
+            await call("select", "select_option", effect, option="Scanner")
+            await refresh()
+            assert state(pixels[2]).state == "off"
+
+            session.no_effects = True
+            await refresh()
+            assert not any(style in state(effect).attributes["options"] for style in EFFECTS)
+            assert "breathing" in state(effect).attributes["options"]
+
+        if old_components is not None:
+            client.post("/api/v1.0/set-rgb-style", json={"style": "Ember"})
+            await refresh()
+            assert state(group).state == "on"
+            await call("light", "turn_off", group)
+            await refresh()
+            assert state(group).state == "off"
+            await call("light", "turn_on", group, brightness=128)
+            await refresh()
+            assert state(group).attributes["brightness"] == 128
+            await call("select", "select_option", effect, option="breathing")
+            await refresh()
+            assert state(effect).state == "breathing"
+
         session.legacy = True
         await refresh()
         await hass.async_block_till_done()
@@ -254,12 +313,12 @@ async def exercise_ha(directory, app, service, config_path):
         await hass.async_stop(force=True)
 
 
-def main(upstream):
+def main(upstream, old_components=None):
     with TemporaryDirectory(prefix="pironman-ha-smoke-") as workdir:
         directory = Path(workdir)
         service, app, config = start_candidate(upstream, directory)
         try:
-            asyncio.run(exercise_ha(directory, app, service, config))
+            asyncio.run(exercise_ha(directory, app, service, config, old_components))
             client = app.test_client()
             client.post("/api/v1.0/set-rgb-enable", json={"enable": True})
             assert client.post("/api/v1.0/rgb-pixels", json={"colors": COLORS}).json["data"]["active"]
@@ -269,7 +328,10 @@ def main(upstream):
         fresh, app, config = start_candidate(upstream, directory)
         try:
             assert json.loads(config.read_text())["system"] == saved
-            assert fresh.pm_auto.ws2812.style == "breathing"
+            assert fresh.pm_auto.ws2812.style == ("breathing" if old_components else "Scanner")
+            if old_components is None:
+                assert fresh.pm_auto.ws2812.speed == 67
+                assert fresh.pm_auto.ws2812.brightness == 40
             assert app.test_client().get("/api/v1.0/rgb-pixels").json["data"]["active"] is False
         finally:
             fresh.pm_auto.stop()
@@ -277,6 +339,6 @@ def main(upstream):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("Usage: python tests/ha_rgb_smoke.py DIRECTORY_WITH_PINNED_UPSTREAM_SOURCES")
-    main(Path(sys.argv[1]).resolve())
+    if len(sys.argv) not in (2, 3):
+        raise SystemExit("Usage: python tests/ha_rgb_smoke.py UPSTREAM_FIXTURES [LEGACY_CUSTOM_COMPONENTS]")
+    main(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve() if len(sys.argv) == 3 else None)

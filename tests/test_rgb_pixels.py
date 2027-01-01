@@ -176,6 +176,85 @@ class PixelTests(unittest.TestCase):
                 candidate = self.driver_type(settings)
                 self.assertEqual(self.render(3, candidate), self.render(3, stock))
 
+    def test_original_palettes_are_deterministic_and_bounded(self):
+        from rgb_effects import EFFECTS, render_effect
+
+        for style in EFFECTS:
+            frame = render_effect(style, 0.73, 100, 0.5)
+            self.assertEqual(frame, render_effect(style, 0.73, 100, 0.5))
+            self.assertNotEqual(frame, render_effect(style, 1.16, 100, 0.5))
+            self.assertGreater(len(set(frame)), 1)
+            self.assertTrue(all(0 <= channel <= 255 for rgb in frame for channel in rgb))
+            self.assertEqual(render_effect(style, 0.73, 0, 0.5), [(0, 0, 0)] * 4)
+        for style in ("Ember", "Aurora"):
+            for step in range(200):
+                first = render_effect(style, step / 20, 100)
+                second = render_effect(style, (step + 1) / 20, 100)
+                self.assertLess(max(abs(a - b) for rgb1, rgb2 in zip(first, second)
+                                    for a, b in zip(rgb1, rgb2)), 18)
+
+    def test_scanner_head_and_tail_follow_strip_order(self):
+        from rgb_effects import render_effect
+
+        for phase, head in ((0, 0), (0.5, 1), (1, 2), (1.5, 3), (2, 2), (2.5, 1), (3, 0)):
+            levels = [rgb[0] for rgb in render_effect("Scanner", phase, 100)]
+            self.assertEqual(levels.index(max(levels)), head)
+        outbound = render_effect("Scanner", 1, 100)
+        inbound = render_effect("Scanner", 2, 100)
+        self.assertGreater(outbound[1][0], outbound[3][0])
+        self.assertGreater(inbound[3][0], inbound[1][0])
+
+    def test_temperature_limits_and_reader_failures(self):
+        import rgb_effects
+
+        for value in (None, float("nan"), float("inf"), -1, 121, 40):
+            self.assertEqual(rgb_effects.temperature_heat(value), 0)
+        self.assertEqual(rgb_effects.temperature_heat(60), 0.5)
+        self.assertEqual(rgb_effects.temperature_heat(80), 1)
+        self.assertEqual(rgb_effects.temperature_heat(95), 1)
+        from unittest.mock import Mock
+        for raw, expected in (("63500\n", 63.5), ("invalid", None), (OSError(), None)):
+            reader = Mock(side_effect=raw if isinstance(raw, Exception) else None, return_value=raw)
+            with patch.object(rgb_effects, "CPU_TEMPERATURE", SimpleNamespace(read_text=reader)):
+                self.assertEqual(rgb_effects.read_cpu_temperature(), expected)
+
+    def test_temperature_is_sampled_sparsely_and_fades_on_failure(self):
+        self.driver.update_config({"rgb_style": "Temperature Ember"})
+        times = (0, 0.05, 0.10, 2.0, 2.05)
+        with (
+            patch.object(self.rgb_pixels, "monotonic", side_effect=times),
+            patch.object(self.rgb_pixels, "read_cpu_temperature", side_effect=(80, None)) as reader,
+        ):
+            self.render(len(times))
+        self.assertEqual(reader.call_count, 2)
+        self.assertEqual(self.driver._target_heat, 0)
+        self.assertTrue(0 < self.driver._heat < 1)
+
+    def test_new_mode_keeps_speed_brightness_power_and_manual_priority(self):
+        from rgb_effects import EFFECTS, effect_rate, render_effect
+
+        self.assertEqual(self.read()["effects"], list(EFFECTS))
+        self.driver.update_config({"rgb_style": "Scanner", "rgb_brightness": 42, "rgb_speed": 0})
+        with patch.object(self.rgb_pixels, "monotonic", side_effect=(10, 10.1, 10.2, 600)):
+            initial, slow = self.render(2)
+            self.assertEqual(initial, tuple(render_effect("Scanner", 0, 42)))
+            self.assertEqual(slow, tuple(render_effect("Scanner", 0.1 * effect_rate(0), 42)))
+            self.driver.update_config({"rgb_speed": 100})
+            self.assertEqual(self.render()[0], tuple(render_effect(
+                "Scanner", 0.1 * (effect_rate(0) + effect_rate(100)), 42)))
+            self.driver.update_config({"rgb_enable": False})
+            self.assertEqual(self.render()[0], ((0, 0, 0),) * 4)
+            self.driver.update_config({"rgb_enable": True})
+            self.assertEqual(self.render()[0], tuple(render_effect(
+                "Scanner", 0.1 * (effect_rate(0) + effect_rate(100)), 42)))
+        self.client.post(PATH, json={"colors": COLORS})
+        self.assertEqual(self.render()[0], tuple(tuple(channel * 42 // 100 for channel in rgb) for rgb in COLORS))
+        self.driver.update_config({"rgb_style": "Scanner"})
+        self.assertFalse(self.read()["active"])
+        self.assertEqual(self.render()[0], initial)
+        self.driver.update_config({"rgb_style": "solid"})
+        self.assertEqual(self.render()[0], ((6, 13, 20),) * 4)
+
     def test_other_strip_lengths_leave_group_control_available(self):
         driver = self.driver_type(dict(CONFIG, rgb_led_count=5))
         app = Flask(__name__)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from homeassistant.components.select import SelectEntity
 
-from .const import OLED_ANIMATIONS, OLED_ICONS, OLED_SIZES, RGB_STYLES
+from .const import OLED_ANIMATIONS, OLED_ICONS, OLED_SIZES
 from .entity import PironmanEntity
 
 
@@ -20,12 +20,15 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
 
 class PironmanRgbEffect(PironmanEntity, SelectEntity):
     _attr_name = "RGB effect"
-    _attr_options = RGB_STYLES
     _attr_icon = "mdi:palette"
 
     def __init__(self, coordinator, entry_id) -> None:
         super().__init__(coordinator, entry_id)
         self._attr_unique_id = f"{entry_id}_rgb_effect"
+
+    @property
+    def options(self) -> tuple[str, ...]:
+        return self.coordinator.rgb_effects
 
     @property
     def current_option(self) -> str | None:

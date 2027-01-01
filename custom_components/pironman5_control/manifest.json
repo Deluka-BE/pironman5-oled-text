@@ -7,6 +7,6 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/Deluka-BE/pironman5-oled-text/issues",
   "requirements": [],
-  "version": "0.2.0-alpha.1"
+  "version": "0.2.0-alpha.2"
 }
 
